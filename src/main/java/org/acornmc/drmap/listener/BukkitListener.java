@@ -15,6 +15,7 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.CartographyInventory;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -36,7 +37,7 @@ public class BukkitListener implements Listener {
         Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> PictureManager.INSTANCE.sendAllMaps(event.getPlayer()));
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void frameMap(PlayerInteractEntityEvent event) {
         final Entity clicked = event.getRightClicked();
         if (!(clicked instanceof ItemFrame)) return;
@@ -52,11 +53,11 @@ public class BukkitListener implements Listener {
             return;
         }
         if (frameContent == Material.AIR) {
-            ItemStack hand = player.getInventory().getItemInMainHand();
-            Material usingMaterial = hand.getType();
-            if (usingMaterial == Material.AIR) {
-                hand = player.getInventory().getItemInOffHand();
-            }
+            // This event fires once for each hand, so only look at the hand it is for.
+            // Otherwise an off hand map is placed by the main hand event and then rotated by the off hand one.
+            ItemStack hand = event.getHand() == EquipmentSlot.OFF_HAND
+                    ? player.getInventory().getItemInOffHand()
+                    : player.getInventory().getItemInMainHand();
             if (!Util.isDrMap(hand)) return;
             if (!player.hasPermission("drmap.place")) {
                 event.setCancelled(true);
@@ -84,7 +85,7 @@ public class BukkitListener implements Listener {
         if (itemMeta == null) return false;
         PersistentDataContainer container = itemMeta.getPersistentDataContainer();
         int[] part = PictureMeta.getParts(container);
-        if (part[2] == 0 && part[3] == 0) return false;
+        if (part == null || (part[2] == 0 && part[3] == 0)) return false;
 
         // Check that the player has all parts
         // partsFound keeps track of which spot in the player's inventory we can find each part of the map.
@@ -96,10 +97,11 @@ public class BukkitListener implements Listener {
         }
         // Loop through the player's inventory and indicate which inventory spot we found the map in.
         String source = PictureMeta.getSource(container);
-        long creation = PictureMeta.getCreationLong(container);
+        Long creation = PictureMeta.getCreationLong(container);
         String author = PictureMeta.getAuthorUUIDString(container);
+        if (source == null || creation == null) return false;
         PlayerInventory playerInventory = player.getInventory();
-        for (int inventoryIndex = 0; inventoryIndex <= playerInventory.getSize(); inventoryIndex++) {
+        for (int inventoryIndex = 0; inventoryIndex < playerInventory.getSize(); inventoryIndex++) {
             ItemStack item = playerInventory.getItem(inventoryIndex);
             partsFound = markIfFound(item, partsFound, inventoryIndex, source, creation, author);
         }
@@ -447,13 +449,15 @@ public class BukkitListener implements Listener {
         if (itemMeta == null) return partsFound;
         PersistentDataContainer container = itemMeta.getPersistentDataContainer();
         String itemSource = PictureMeta.getSource(container);
-        if (!itemSource.equals(source)) return partsFound;
-        long itemCreation = PictureMeta.getCreationLong(container);
-        if (itemCreation != creation) return partsFound;
+        if (!source.equals(itemSource)) return partsFound;
+        Long itemCreation = PictureMeta.getCreationLong(container);
+        if (itemCreation == null || itemCreation != creation) return partsFound;
         String itemAuthor = PictureMeta.getAuthorUUIDString(container);
         if (!itemAuthor.equals(author)) return partsFound;
         // We update partsFound with the inventory index since we found the part
         int[] itemParts = PictureMeta.getParts(container);
+        // Another image made from the same link in the same second could have a different size
+        if (itemParts == null || itemParts[2] != partsFound.length - 1 || itemParts[3] != partsFound[0].length - 1) return partsFound;
         partsFound[itemParts[0]][itemParts[1]] = inventoryIndex;
         return partsFound;
     }

@@ -54,8 +54,7 @@ public class PictureMeta {
     public static void sendSource(CommandSender sender, PersistentDataContainer container) {
         String source = PictureMeta.getSource(container);
         if (source != null) {
-            String message = Lang.INFO_SOURCE.replace("{source}", source);
-            Lang.sendMessage(sender, message);
+            Lang.sendMessage(sender, Lang.INFO_SOURCE, "{source}", source);
         }
     }
 

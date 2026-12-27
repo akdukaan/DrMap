@@ -85,8 +85,7 @@ public class CommandDrmap implements TabExecutor {
             }
             Player player = (Player) sender;
             ItemStack hand = player.getInventory().getItemInMainHand();
-            Material usingMaterial = hand.getType();
-            if (usingMaterial != Material.FILLED_MAP) {
+            if (!isDrMap(hand)) {
                 Lang.sendMessage(sender, Lang.NOT_DRMAP);
                 return true;
             }
@@ -154,7 +153,9 @@ public class CommandDrmap implements TabExecutor {
                 list.add("background:");
             }
             if (!includedFit) {
-                list.add("fit:");
+                list.add("fit:contain");
+                list.add("fit:cover");
+                list.add("fit:fill");
             }
             return StringUtil.copyPartialMatches(args[args.length - 1], list, new ArrayList<>());
         }
@@ -217,8 +218,8 @@ public class CommandDrmap implements TabExecutor {
         }
 
         // Calculate required amount
-        int requiredAmount = width * height;
-        if (player.getGameMode().equals(GameMode.CREATIVE)) {
+        long requiredAmount = (long) width * height;
+        if (requiredAmount <= MAX_MAPS && player.getGameMode().equals(GameMode.CREATIVE)) {
             requiredAmount = 0;
         }
 
@@ -250,36 +251,42 @@ public class CommandDrmap implements TabExecutor {
     }
 
     public void handleCreateFitContain(Player player, String url, int finalWidth, int finalHeight, Color finalBackground) {
-        CompletableFuture.supplyAsync(() -> downloadImage(url)).whenCompleteAsync((BufferedImage image, Throwable exception) -> {
-            if (image == null) {
+        CompletableFuture.supplyAsync(() -> {
+            BufferedImage image = downloadImage(url);
+            return image == null ? null : divideImageFitContain(image, finalWidth, finalHeight, finalBackground);
+        }).whenCompleteAsync((Image[][] images, Throwable exception) -> {
+            if (images == null) {
                 Lang.sendMessage(player, Lang.ERROR_DOWNLOADING);
                 return;
             }
-            Image[][] images = divideImageFitContain(image, finalWidth, finalHeight, finalBackground);
             fillMaps(player, images, url);
         }, plugin.getMainThreadExecutor());
     }
 
     public void handleCreateFitFill(Player player, String url, int finalWidth, int finalHeight, Color finalBackground) {
-        CompletableFuture.supplyAsync(() -> downloadImage(url)).whenCompleteAsync((BufferedImage image, Throwable exception) -> {
+        CompletableFuture.supplyAsync(() -> {
+            BufferedImage image = downloadImage(url);
+            return image == null ? null : divideImageFitFill(image, finalWidth, finalHeight, finalBackground);
+        }).whenCompleteAsync((Image[][] images, Throwable exception) -> {
             // Give filled maps
-            if (image == null) {
+            if (images == null) {
                 Lang.sendMessage(player, Lang.ERROR_DOWNLOADING);
                 return;
             }
-            Image[][] images = divideImageFitFill(image, finalWidth, finalHeight, finalBackground);
             fillMaps(player, images, url);
         }, plugin.getMainThreadExecutor());
     }
 
     public void handleCreateFitCover(Player player, String url, int finalWidth, int finalHeight, Color finalBackground) {
-        CompletableFuture.supplyAsync(() -> downloadImage(url)).whenCompleteAsync((BufferedImage image, Throwable exception) -> {
+        CompletableFuture.supplyAsync(() -> {
+            BufferedImage image = downloadImage(url);
+            return image == null ? null : divideImageFitCover(image, finalWidth, finalHeight, finalBackground);
+        }).whenCompleteAsync((Image[][] images, Throwable exception) -> {
             // Give filled maps
-            if (image == null) {
+            if (images == null) {
                 Lang.sendMessage(player, Lang.ERROR_DOWNLOADING);
                 return;
             }
-            Image[][] images = divideImageFitCover(image, finalWidth, finalHeight, finalBackground);
             fillMaps(player, images, url);
         }, plugin.getMainThreadExecutor());
     }

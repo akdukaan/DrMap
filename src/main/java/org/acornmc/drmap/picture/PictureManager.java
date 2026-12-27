@@ -17,8 +17,8 @@ import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -26,7 +26,8 @@ import java.util.regex.Pattern;
 public class PictureManager {
     public static PictureManager INSTANCE = new PictureManager();
 
-    private Set<Picture> pictures = new HashSet<>();
+    // sendAllMaps iterates this off the main thread while new pictures are being added
+    private Set<Picture> pictures = ConcurrentHashMap.newKeySet();
 
     public void addPicture(Picture picture) {
         pictures.add(picture);
@@ -190,7 +191,8 @@ public class PictureManager {
             return true;
 
         // Step 3: Bump map ID
-        nbtData.putInt("map", highestId);
+        // (compound tags are immutable, so put returns the modified copy)
+        nbt = nbt.put("data", nbtData.putInt("map", highestId));
         // write to tmp file to prevent corrupting the servers id counter if we fail
         Path idCountsTmp = mapIdsFile.resolveSibling(mapIdsFile.getFileName() + ".drmap.tmp");
         BinaryTagIO.writer().write(nbt, idCountsTmp, BinaryTagIO.Compression.GZIP);

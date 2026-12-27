@@ -86,6 +86,18 @@ public class Lang {
      * @param message   Message to send
      */
     public static void sendMessage(CommandSender recipient, String message) {
+        sendMessage(recipient, message, "", "");
+    }
+
+    /**
+     * Sends a message to a recipient, inserting a value that is always shown literally
+     *
+     * @param recipient   Recipient of message
+     * @param message     Message to send
+     * @param placeholder Text in the message to replace
+     * @param value       Untrusted value whose tags and color codes must not be parsed
+     */
+    public static void sendMessage(CommandSender recipient, String message, String placeholder, String value) {
         if (recipient == null) return;
         if (message == null) return;
         if (message.isEmpty()) return;
@@ -94,6 +106,7 @@ public class Lang {
         try {
             Class.forName("net.kyori.adventure.text.minimessage.MiniMessage");
             MiniMessage mm = MiniMessage.miniMessage();
+            if (!placeholder.isEmpty()) message = message.replace(placeholder, mm.escapeTags(value));
             Component component = mm.deserialize(message);
             recipient.sendMessage(component);
         }
@@ -102,6 +115,7 @@ public class Lang {
         catch (ClassNotFoundException e) {
             for (String part : message.split("\n")) {
                 part = ChatColor.translateAlternateColorCodes('&', part);
+                if (!placeholder.isEmpty()) part = part.replace(placeholder, value);
                 if (ChatColor.stripColor(part).isEmpty()) return;
                 recipient.sendMessage(part);
             }
