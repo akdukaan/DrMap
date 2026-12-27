@@ -15,7 +15,7 @@ public class UpdateChecker {
         new Thread(() -> {
             try {
                 checkForUpdates(plugin, projectName);
-            } catch (Error ignored) {}
+            } catch (Exception | Error ignored) {}
         }).start();
     }
 
@@ -43,6 +43,7 @@ public class UpdateChecker {
             connection.setRequestMethod("GET");
             connection.setRequestProperty("User-Agent", userAgent);
             connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
             if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
             json = JsonParser.parseReader(new InputStreamReader(connection.getInputStream()));
         } catch (final IOException e) {
@@ -87,7 +88,7 @@ public class UpdateChecker {
             }
             int versionBNum = 0;
             boolean bIsNumber = true;
-            if (i < versionAComponents.length) {
+            if (i < versionBComponents.length) {
                 try {
                     versionBNum = Integer.parseInt(versionBComponents[i]);
                 } catch (Exception e) {

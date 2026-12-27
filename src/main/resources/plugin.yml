@@ -3,6 +3,7 @@ version: ${project.version}
 main: org.acornmc.drmap.DrMap
 api-version: 1.17
 authors: [DrBot]
+softdepend: [GriefPrevention, WorldEdit, WorldGuard]
 commands:
   drmap:
     description: import online images to maps

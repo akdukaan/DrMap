@@ -1,5 +1,6 @@
 package org.acornmc.drmap;
 
+import com.google.gson.JsonPrimitive;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldguard.LocalPlayer;
 import com.sk89q.worldguard.WorldGuard;
@@ -13,6 +14,7 @@ import org.acornmc.drmap.configuration.Lang;
 import org.acornmc.drmap.picture.Picture;
 import org.acornmc.drmap.picture.PictureManager;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -28,19 +30,28 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginManager;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import java.awt.*;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 
 public class Util {
+
+    // As many empty maps as a player can carry (36 slots and the off hand)
+    public static final int MAX_MAPS = 37 * 64;
+    // Limits so that a bad link can't fill up the server's memory
+    private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+    private static final long MAX_IMAGE_PIXELS = 8192L * 8192L;
 
     public static boolean isDrMap(ItemStack item) {
         if (item == null) return false;
@@ -62,6 +73,8 @@ public class Util {
             HttpURLConnection connection = (HttpURLConnection) url.openConnection();
             connection.setRequestMethod("POST");
             connection.setRequestProperty("Content-Type", "application/json");
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
             connection.setDoOutput(true);
             String message = Lang.IMAGE_CREATED_BY_PLAYER.replace("{player}", playerName);
 
@@ -70,10 +83,10 @@ public class Util {
                     "  \"embeds\": [\n" +
                     "    {\n" +
                     "      \"title\": \"DrMap\",\n" +
-                    "      \"description\": \"" + message + "\",\n" +
+                    "      \"description\": " + new JsonPrimitive(message) + ",\n" +
                     "      \"color\": 16711680,\n" +
                     "      \"image\": {\n" +
-                    "        \"url\": \"" + link + "\"\n" +
+                    "        \"url\": " + new JsonPrimitive(link) + "\n" +
                     "      }\n" +
                     "    }\n" +
                     "  ]\n" +
@@ -151,6 +164,8 @@ public class Util {
     public static List<ItemStack> makeMaps(Image[][] images, Player player, String source) {
         List<ItemStack> maps = new LinkedList<>();
         DrMap plugin = DrMap.getInstance();
+        // Every part must share one creation time, since magic placing matches parts by it
+        long creation = System.currentTimeMillis() / 1000L;
         for (int j = 0; j < images[0].length; j++) {
             for (int i = 0; i < images.length; i++) {
                 MapView mapView = Bukkit.createMap(Bukkit.getWorlds().get(0));
@@ -173,7 +188,7 @@ public class Util {
                 NamespacedKey key = new NamespacedKey(plugin, "drmap-author");
                 meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, player.getUniqueId().toString());
                 NamespacedKey keyCreation = new NamespacedKey(plugin, "drmap-creation");
-                meta.getPersistentDataContainer().set(keyCreation, PersistentDataType.LONG, System.currentTimeMillis() / 1000L);
+                meta.getPersistentDataContainer().set(keyCreation, PersistentDataType.LONG, creation);
                 NamespacedKey keyPart = new NamespacedKey(plugin, "drmap-part");
                 meta.getPersistentDataContainer().set(keyPart, PersistentDataType.INTEGER_ARRAY, new int[]{i, j, images.length - 1, images[0].length - 1});
                 NamespacedKey keySource = new NamespacedKey(plugin, "drmap-source");
@@ -190,7 +205,7 @@ public class Util {
         Image[][] images = new Image[width][height];
         for (int h = 0; h < height; h++) {
             for (int w = 0; w < width; w++) {
-                BufferedImage bufferedImage = image.getSubimage(w * image.getWidth() / width, h * image.getHeight() / height, image.getWidth() / width, image.getHeight() / height);
+                BufferedImage bufferedImage = image.getSubimage(w * image.getWidth() / width, h * image.getHeight() / height, Math.max(1, image.getWidth() / width), Math.max(1, image.getHeight() / height));
                 Image stretchedPart = bufferedImage.getScaledInstance(128, 128, Image.SCALE_DEFAULT);
 
                 BufferedImage newImage = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
@@ -224,10 +239,10 @@ public class Util {
         int containedHeight;
         if (imageAspectRatio >= frameAspectRatio) {
             containedWidth = frameWidth;
-            containedHeight = (int) Math.floor(containedWidth / imageAspectRatio);
+            containedHeight = Math.max(1, (int) Math.floor(containedWidth / imageAspectRatio));
         } else {
             containedHeight = frameHeight;
-            containedWidth = (int) Math.floor(containedHeight * imageAspectRatio);
+            containedWidth = Math.max(1, (int) Math.floor(containedHeight * imageAspectRatio));
         }
 
         Image resizedImage = image.getScaledInstance(containedWidth, containedHeight, Image.SCALE_DEFAULT);
@@ -272,25 +287,17 @@ public class Util {
         double imageAspectRatio = (double) imageWidth / imageHeight;
         double frameAspectRatio = (double) frameWidth / frameHeight;
 
-        int scaledHeight;
-        int scaledWidth;
+        // Crop to the shape of the frame first, so that what is left can be scaled to fit it exactly
+        int croppedWidth = imageWidth;
+        int croppedHeight = imageHeight;
         if (imageAspectRatio >= frameAspectRatio) { // I want it to cut off the sides
-            scaledHeight = frameHeight;
-            if (imageAspectRatio > 1) {
-                scaledWidth = (int) Math.floor(frameWidth * imageAspectRatio);
-            } else { // I dont logically understand  why I have to do this
-                scaledWidth = (int) Math.floor(frameWidth / imageAspectRatio);
-            }
+            croppedWidth = Math.max(1, (int) Math.floor(imageHeight * frameAspectRatio));
         } else { // I want it to cut from top and bottom
-            scaledWidth = frameWidth;
-            if (imageAspectRatio > 1 ) {
-                scaledHeight = (int) Math.floor(frameHeight * imageAspectRatio);
-            } else {
-                scaledHeight = (int) Math.floor(frameHeight / imageAspectRatio);
-            }
+            croppedHeight = Math.max(1, (int) Math.floor(imageWidth / frameAspectRatio));
         }
+        BufferedImage croppedImage = image.getSubimage((imageWidth - croppedWidth) / 2, (imageHeight - croppedHeight) / 2, croppedWidth, croppedHeight);
 
-        Image resizedImage = image.getScaledInstance(scaledWidth, scaledHeight, Image.SCALE_DEFAULT);
+        Image resizedImage = croppedImage.getScaledInstance(frameWidth, frameHeight, Image.SCALE_DEFAULT);
         for (int h = 0; h < height; h++) {
             for (int w = 0; w < width; w++) {
                 BufferedImage newImage = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
@@ -298,12 +305,6 @@ public class Util {
                 // Draw the corresponding part of the resized image
                 int sourceX = 128 * w;
                 int sourceY = 128 * h;
-                if (frameWidth < scaledWidth) { // If we cut off from the sides
-                    sourceX += (scaledWidth - frameWidth) / 2;
-                }
-                if (frameHeight < scaledHeight) {
-                    sourceY += (scaledHeight - frameHeight) / 2;
-                }
 
                 Graphics2D g2d = newImage.createGraphics();
                 // Set background
@@ -341,7 +342,7 @@ public class Util {
         }
     }
 
-    public static boolean playerHas(Player player, Material material, int count) {
+    public static boolean playerHas(Player player, Material material, long count) {
         if (count == 0) {
             return true;
         }
@@ -358,17 +359,21 @@ public class Util {
     }
 
     public static BufferedImage downloadImage(String link) {
-        BufferedImage image;
-        URLConnection con = null;
+        HttpURLConnection con = null;
         InputStream in = null;
         try {
             URL url = new URL(link);
-            con = url.openConnection();
-            con.setConnectTimeout(500);
-            con.setReadTimeout(500);
+            con = openImageConnection(url);
+            // Java doesn't follow redirects from http to https by itself
+            for (int i = 0; i < 5 && con.getResponseCode() / 100 == 3 && con.getHeaderField("Location") != null; i++) {
+                url = new URL(con.getURL(), con.getHeaderField("Location"));
+                con.disconnect();
+                con = openImageConnection(url);
+            }
             in = con.getInputStream();
-            image = ImageIO.read(in);
-            return image;
+            byte[] data = in.readNBytes(MAX_IMAGE_BYTES + 1);
+            if (data.length > MAX_IMAGE_BYTES) return null;
+            return readImage(data);
         } catch (Exception e) {
             return null;
         } finally {
@@ -380,23 +385,53 @@ public class Util {
                 }
             }
             if(con != null) {
-                ((HttpURLConnection) con).disconnect();
+                con.disconnect();
+            }
+        }
+    }
+
+    private static HttpURLConnection openImageConnection(URL url) throws IOException {
+        // Anything that isn't http or https (such as file:) fails this cast before it is read
+        HttpURLConnection con = (HttpURLConnection) url.openConnection();
+        con.setConnectTimeout(5000);
+        con.setReadTimeout(5000);
+        return con;
+    }
+
+    private static BufferedImage readImage(byte[] data) throws IOException {
+        try (ImageInputStream stream = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(stream);
+            if (!readers.hasNext()) return null;
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(stream, true, true);
+                // Check the size before decoding, as a small file can decode into a huge image
+                if ((long) reader.getWidth(0) * reader.getHeight(0) > MAX_IMAGE_PIXELS) return null;
+                return reader.read(0);
+            } finally {
+                reader.dispose();
             }
         }
     }
 
     public static void fillMaps(Player player, Image[][] images, String url) {
-        List<ItemStack> maps = makeMaps(images, player, url);
-        if (maps == null) return;
-        int amount = maps.size();
+        // They may have left while the image was downloading
+        if (!player.isOnline()) return;
 
-        //Remove empty maps
-        if (playerHas(player, Material.MAP, amount)) {
-            removeFromInventory(player, Material.MAP, amount);
-        } else {
+        int amount = images.length * images[0].length;
+        if (player.getGameMode() == GameMode.CREATIVE) {
+            amount = 0;
+        }
+        if (!playerHas(player, Material.MAP, amount)) {
             Lang.sendMessage(player, Lang.NOT_ENOUGH_MAPS.replace("{required}", String.valueOf(amount)));
             return;
         }
+
+        List<ItemStack> maps = makeMaps(images, player, url);
+        if (maps == null) return;
+
+        //Remove empty maps
+        removeFromInventory(player, Material.MAP, amount);
 
         // Give filled maps
         for (ItemStack is : maps) {
@@ -408,7 +443,8 @@ public class Util {
         }
 
         Lang.sendMessage(player, Lang.IMAGE_CREATED);
-        sendDiscordEmbed(player.getName(), url);
+        String playerName = player.getName();
+        Bukkit.getScheduler().runTaskAsynchronously(DrMap.getInstance(), () -> sendDiscordEmbed(playerName, url));
     }
 
 }
